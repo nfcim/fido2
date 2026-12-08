@@ -49,7 +49,10 @@ class Fido2Config {
       );
     }
     for (final algorithm in signatureAlgorithms) {
-      if (this.cose.resolve(algorithm) == null) {
+      if (!CoseKey.supportsSignatureAlgorithm(
+        algorithm,
+        configuration: this.cose,
+      )) {
         throw ArgumentError('Unsupported signature algorithm $algorithm');
       }
     }

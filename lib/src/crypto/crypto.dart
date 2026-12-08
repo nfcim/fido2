@@ -135,7 +135,7 @@ class RustCrypto {
   }
 
   /// Checks the packed leaf certificate profile and AAGUID binding, returning
-  /// its public key (SEC1 for ES256, raw for Ed25519). Does not establish trust
+  /// its public key (SEC1 for ECDSA, raw for EdDSA). Does not establish trust
   /// or validate the certificate chain, validity period or revocation status.
   static Uint8List packedCertificatePublicKey(
     String algorithm,

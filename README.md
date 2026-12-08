@@ -8,7 +8,7 @@ A Dart library for FIDO2 / WebAuthn with a Rust backend (native FFI and Web WASM
 - Parse and build CTAP2 commands / responses (CBOR)
 - Interact with authenticators via CTAP2 (`ClientPin`, `CredentialManagement`)
 - Stateless WebAuthn server for registration and authentication (signature verification, `rpIdHash` / `flags` / `signCount` checks)
-- COSE verification: ES256, EdDSA (Ed25519), SM2 and ML-DSA-44/65/87
+- COSE verification: ES256, ES384, ESP384, EdDSA (Ed25519), Ed448, SM2 and ML-DSA-44/65/87
 
 ## Build and initialize
 
@@ -103,15 +103,16 @@ print(verification.userPresent);
 Registration supports `fmt=none` and `fmt=packed` and validates the public key. Persist
 `verification.signCount` and `verification.backedUp` after authentication.
 `Fido2Config.signatureAlgorithms` controls algorithm order and defaults to ES256
-and Ed25519. See [algorithm configuration](https://github.com/nfcim/fido2/blob/main/example/algorithm_config.dart).
+and Ed25519. To opt in to ES384, ESP384, or Ed448, add the corresponding COSE
+IDs (`-35`, `-51`, or `-53`) to the ordered list. See [algorithm configuration](https://github.com/nfcim/fido2/blob/main/example/algorithm_config.dart).
 
 ### Packed attestation
 
 Both `registerComplete()` and `completeRegistration()` verify packed signatures
 over the original `authData || SHA256(clientDataJSON)` bytes. Packed self
 attestation uses the credential's configured COSE algorithm. Certificate-based
-packed attestation supports ES256/P-256 and Ed25519 certificate keys, independently
-of the credential algorithm. ECDAA is not supported.
+packed attestation supports P-256, P-384, Ed25519, and Ed448 certificate keys,
+independently of the credential algorithm. ECDAA is not supported.
 
 ```dart
 final server = Fido2Server(Fido2Config(

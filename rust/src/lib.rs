@@ -108,10 +108,22 @@ fn ml_verify<P: ml_dsa::MlDsaParams>(r: &Request) -> Result<bool> {
     Ok(key.verify_with_context(&r.message, &r.context, &signature))
 }
 
+fn ed448_key(bytes: &[u8]) -> Result<ed448_goldilocks_plus::VerifyingKey> {
+    let bytes = bytes.try_into().map_err(|_| "invalid_key")?;
+    let key = ed448_goldilocks_plus::VerifyingKey::from_bytes(bytes).map_err(|_| "invalid_key")?;
+    if key.to_edwards().compress().as_bytes() != bytes {
+        return Err("invalid_key");
+    }
+    Ok(key)
+}
+
 fn validate(r: &Request) -> Result<()> {
     match r.algorithm.as_str() {
         "es256" | "p256" => {
             p256::PublicKey::from_sec1_bytes(&r.key).map_err(|_| "invalid_key")?;
+        }
+        "es384" => {
+            p384::PublicKey::from_sec1_bytes(&r.key).map_err(|_| "invalid_key")?;
         }
         "ed25519" => {
             let bytes = r.key.as_slice().try_into().map_err(|_| "invalid_key")?;
@@ -119,6 +131,9 @@ fn validate(r: &Request) -> Result<()> {
             if key.is_weak() {
                 return Err("invalid_key");
             }
+        }
+        "ed448" => {
+            ed448_key(&r.key)?;
         }
         "sm2" => {
             sm2::PublicKey::from_sec1_bytes(&r.key).map_err(|_| "invalid_key")?;
@@ -133,10 +148,12 @@ fn validate(r: &Request) -> Result<()> {
 }
 
 fn verify(r: &Request) -> Result<bool> {
-    if r.algorithm == "ed25519" && r.encoding != "raw" {
+    if matches!(r.algorithm.as_str(), "ed25519" | "ed448") && r.encoding != "raw" {
         return Err("unsupported_encoding");
     }
-    validate(r)?;
+    if r.algorithm != "ed448" {
+        validate(r)?;
+    }
     match r.algorithm.as_str() {
         "es256" => {
             let key =
@@ -149,12 +166,43 @@ fn verify(r: &Request) -> Result<bool> {
             .map_err(|_| "invalid_signature_encoding")?;
             Ok(key.verify(&r.message, &sig).is_ok())
         }
+        "es384" => {
+            let key =
+                p384::ecdsa::VerifyingKey::from_sec1_bytes(&r.key).map_err(|_| "invalid_key")?;
+            let sig = match r.encoding.as_str() {
+                "der" => p384::ecdsa::Signature::from_der(&r.signature),
+                "raw" => p384::ecdsa::Signature::from_slice(&r.signature),
+                _ => return Err("unsupported_encoding"),
+            }
+            .map_err(|_| "invalid_signature_encoding")?;
+            Ok(key.verify(&r.message, &sig).is_ok())
+        }
         "ed25519" => {
             let bytes = r.key.as_slice().try_into().map_err(|_| "invalid_key")?;
             let key = ed25519_dalek::VerifyingKey::from_bytes(bytes).map_err(|_| "invalid_key")?;
             let sig = ed25519_dalek::Signature::from_slice(&r.signature)
                 .map_err(|_| "invalid_signature_encoding")?;
             Ok(key.verify_strict(&r.message, &sig).is_ok())
+        }
+        "ed448" => {
+            let key = ed448_key(&r.key)?;
+            let bytes = r
+                .signature
+                .as_slice()
+                .try_into()
+                .map_err(|_| "invalid_signature_encoding")?;
+            let sig = ed448_goldilocks_plus::Signature::from_bytes(bytes)
+                .map_err(|_| "invalid_signature_encoding")?;
+            // from_bytes checks subgroup membership but accepts noncanonical R encodings.
+            let encoded_r = sig.r();
+            let point = Option::<ed448_goldilocks_plus::EdwardsPoint>::from(
+                encoded_r.decompress_unchecked(),
+            )
+            .ok_or("invalid_signature_encoding")?;
+            if point.compress() != encoded_r {
+                return Err("invalid_signature_encoding");
+            }
+            Ok(key.verify_raw(&sig, &r.message).is_ok())
         }
         "sm2" => {
             if r.id.len() > 8191 {

@@ -3,6 +3,7 @@ import 'package:cryptography/cryptography.dart' as crypto;
 import 'package:cbor/cbor.dart';
 import 'package:fido2/fido2.dart';
 import 'package:test/test.dart';
+import 'fixtures/extended_algorithms.dart';
 import 'fixtures/fixtures.dart';
 import 'support.dart';
 
@@ -150,6 +151,87 @@ void main() {
       }
     },
   );
+
+  for (final vector in extendedAlgorithmFixtures) {
+    final algorithm = vector['alg'] as int;
+    List<int> decode(String field) =>
+        base64Url.decode(base64Url.normalize(vector[field] as String));
+
+    test('COSE $algorithm packed registration and assertion', () {
+      expect(CoseKey.supportsSignatureAlgorithm(algorithm), isTrue);
+      expect(CoseKey.supportedSignatureAlgorithms(), contains(algorithm));
+      final encodedKey = decode('key');
+      final key = CoseKey.parse(
+        algorithm == Ed448.algorithm
+            ? {1: 1, 3: algorithm, -1: 7, -2: encodedKey}
+            : {
+                1: 2,
+                3: algorithm,
+                -1: 2,
+                -2: encodedKey.sublist(1, 49),
+                -3: encodedKey.sublist(49),
+              },
+      );
+      final response = registration(key);
+      final fields = response['response'] as Map;
+      final s = server([algorithm]);
+      for (final withCertificate in [false, true]) {
+        fields['attestationObject'] = b64(
+          cbor.encode(
+            CborValue({
+              'fmt': 'packed',
+              'attStmt': {
+                'alg': algorithm,
+                'sig': CborBytes(decode('packedSignature')),
+                if (withCertificate) 'x5c': [CborBytes(decode('certificate'))],
+              },
+              'authData': CborBytes(registrationData(key)),
+            }),
+          ),
+        );
+        final record = s.registerComplete(
+          response,
+          expectedChallenge: challenge,
+          offeredAlgorithms: [algorithm],
+        );
+        expect(record.publicKey.algorithmId, algorithm);
+        expect(record.publicKey.publicKeyBytes, encodedKey);
+        expect(
+          record.attestation!.type,
+          withCertificate ? AttestationType.basic : AttestationType.self,
+        );
+        expect(
+          s.authenticateComplete(
+            assertion({'signature': decode('signature')}),
+            credential: record,
+            expectedChallenge: challenge,
+          ),
+          1,
+        );
+      }
+    });
+
+    if (algorithm == Ed448.algorithm) {
+      test('Ed448 rejects noncanonical R before checking the signature', () {
+        final key = Ed448({1: 1, 3: algorithm, -1: 7, -2: decode('key')});
+        final signature = decode('signature')..[56] ^= 1;
+        final message = [
+          ...auth,
+          ...RustCrypto.sha256(bytes(data['clientDataJSON'])),
+        ];
+        expect(
+          () => key.verifySync(message, signature),
+          throwsA(
+            isA<CryptoException>().having(
+              (error) => error.code,
+              'code',
+              'invalid_signature_encoding',
+            ),
+          ),
+        );
+      });
+    }
+  }
 
   test('registration user ID boundaries and required names', () {
     final s = server([-7]);

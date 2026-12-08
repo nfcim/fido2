@@ -10,6 +10,20 @@ import 'fido2_ctap.dart';
 import 'support.dart';
 
 void main() {
+  test('SignatureAlgorithm retains the original exhaustive cases', () {
+    int ordinal(SignatureAlgorithm algorithm) => switch (algorithm) {
+      SignatureAlgorithm.es256 => 0,
+      SignatureAlgorithm.ed25519 => 1,
+      SignatureAlgorithm.sm2 => 2,
+      SignatureAlgorithm.mlDsa44 => 3,
+      SignatureAlgorithm.mlDsa65 => 4,
+      SignatureAlgorithm.mlDsa87 => 5,
+    };
+    for (final algorithm in SignatureAlgorithm.values) {
+      expect(algorithm.index, ordinal(algorithm));
+    }
+  });
+
   setUpAll(initializeCrypto);
 
   test('CTAP configuration names and six static helpers', () async {

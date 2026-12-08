@@ -68,9 +68,11 @@ AttestationResult verifyAttestation(
   }
   // attStmt.alg describes the certificate key, not the credential key. A
   // device can, for example, attest an Ed25519 credential with an ES256 key.
-  final rustAlgorithm = switch (config.cose.resolve(algorithm)) {
-    SignatureAlgorithm.es256 => 'es256',
-    SignatureAlgorithm.ed25519 => 'ed25519',
+  final rustAlgorithm = switch ((algorithm, config.cose.resolve(algorithm))) {
+    (ES384.algorithm || ES384.fullySpecifiedAlgorithm, _) => 'es384',
+    (Ed448.algorithm, _) => 'ed448',
+    (_, SignatureAlgorithm.es256) => 'es256',
+    (_, SignatureAlgorithm.ed25519) => 'ed25519',
     _ => throw const FormatException(
       'Unsupported packed certificate algorithm',
     ),
@@ -91,7 +93,9 @@ AttestationResult verifyAttestation(
     key,
     message,
     sig.bytes,
-    encoding: rustAlgorithm == 'es256' ? 'der' : 'raw',
+    encoding: rustAlgorithm == 'es256' || rustAlgorithm == 'es384'
+        ? 'der'
+        : 'raw',
   )) {
     throw const CryptoException('invalid_signature');
   }

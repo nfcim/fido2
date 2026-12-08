@@ -54,6 +54,10 @@ class CoseConfiguration {
       }
     }
   }
+
+  /// Resolves algorithms represented by [SignatureAlgorithm].
+  ///
+  /// Use [CoseKey.supportsSignatureAlgorithm] to check all supported COSE IDs.
   SignatureAlgorithm? resolve(int algorithm) => switch (algorithm) {
     -7 || -9 => SignatureAlgorithm.es256,
     -8 || -19 => SignatureAlgorithm.ed25519,
@@ -153,7 +157,7 @@ sealed class CoseKey extends MapView<int, dynamic> with JsonToStringMixin {
     );
   }
 
-  /// ES256 defaults to WebAuthn DER; SM2 defaults to its explicit profile.
+  /// ECDSA defaults to WebAuthn DER; SM2 defaults to its explicit profile.
   void verifySync(
     List<int> message,
     List<int> signature, {
@@ -169,7 +173,9 @@ sealed class CoseKey extends MapView<int, dynamic> with JsonToStringMixin {
     final selectedEncoding =
         encoding ??
         sm2?.signatureEncoding ??
-        (this is ES256 ? SignatureEncoding.der : SignatureEncoding.raw);
+        (this is ES256 || this is ES384
+            ? SignatureEncoding.der
+            : SignatureEncoding.raw);
     if (!RustCrypto.verify(
       rustAlgorithm,
       publicKeyBytes,
@@ -194,7 +200,7 @@ sealed class CoseKey extends MapView<int, dynamic> with JsonToStringMixin {
               e.key == 2 ||
               e.key == 5 ||
               (this is _Ec2 && (e.key == -2 || e.key == -3)) ||
-              (this is Ed25519 && e.key == -2) ||
+              ((this is Ed25519 || this is Ed448) && e.key == -2) ||
               (this is MLDSA && e.key == -1),
         ),
       ),
@@ -225,8 +231,11 @@ sealed class CoseKey extends MapView<int, dynamic> with JsonToStringMixin {
     final algorithm = alg is CborInt ? cborExactInt(alg) : null;
     final known =
         algorithm != null &&
-        (algorithm == -25 ||
-            (configuration ?? CoseConfiguration()).resolve(algorithm) != null);
+        (algorithm == EcdhEsHkdf256.algorithm ||
+            supportsSignatureAlgorithm(
+              algorithm,
+              configuration: configuration,
+            ));
     final params = <int, dynamic>{};
     for (final entry in map.entries) {
       if (entry.key is! CborInt || entry.key.tags.isNotEmpty) {
@@ -253,9 +262,17 @@ sealed class CoseKey extends MapView<int, dynamic> with JsonToStringMixin {
     CoseConfiguration? configuration,
   }) {
     final config = configuration ?? CoseConfiguration();
-    if (cose[3] is! int) throw ArgumentError('COSE alg must be an integer');
-    if (cose[3] == -25) return EcdhEsHkdf256(cose);
-    return switch (config.resolve(cose[3])) {
+    final algorithm = cose[3];
+    if (algorithm is! int) throw ArgumentError('COSE alg must be an integer');
+    switch (algorithm) {
+      case EcdhEsHkdf256.algorithm:
+        return EcdhEsHkdf256(cose);
+      case ES384.algorithm || ES384.fullySpecifiedAlgorithm:
+        return ES384(cose, algorithmId: algorithm);
+      case Ed448.algorithm:
+        return Ed448(cose);
+    }
+    return switch (config.resolve(algorithm)) {
       SignatureAlgorithm.es256 => ES256(
         cose,
         algorithmId: cose[3],
@@ -304,7 +321,23 @@ sealed class CoseKey extends MapView<int, dynamic> with JsonToStringMixin {
     MLDSA87.algorithm,
     if (configuration?.sm2 != null) configuration!.sm2!.algorithm,
     ...?configuration?.compatibilityAlgorithms.keys,
+    ..._additionalSignatureAlgorithms,
   ];
+
+  static const _additionalSignatureAlgorithms = {
+    ES384.algorithm,
+    ES384.fullySpecifiedAlgorithm,
+    Ed448.algorithm,
+  };
+
+  /// Whether [algorithm] is supported for WebAuthn signature verification.
+  static bool supportsSignatureAlgorithm(
+    int algorithm, {
+    CoseConfiguration? configuration,
+  }) =>
+      _additionalSignatureAlgorithms.contains(algorithm) ||
+      (configuration ?? CoseConfiguration()).resolve(algorithm) != null;
+
   void _field(int label, Object value) {
     if (this[label] != value) throw ArgumentError('Invalid COSE field $label');
   }
@@ -336,12 +369,12 @@ class UnsupportedKey extends CoseKey {
 }
 
 abstract class _Ec2 extends CoseKey {
-  _Ec2(super.params, int algorithm, int curve) {
+  _Ec2(super.params, int algorithm, int curve, {int coordinateLength = 32}) {
     _field(1, 2);
     _field(3, algorithm);
     _field(-1, curve);
-    _bytes(-2, 32);
-    _bytes(-3, 32);
+    _bytes(-2, coordinateLength);
+    _bytes(-3, coordinateLength);
     if (containsKey(-4)) {
       throw ArgumentError('Expected public key, found private material');
     }
@@ -367,6 +400,19 @@ class ES256 extends _Ec2 {
       ES256({1: 2, 3: algorithm, -1: 1, -2: x, -3: y});
   @override
   String get rustAlgorithm => 'es256';
+}
+
+class ES384 extends _Ec2 {
+  static const int algorithm = -35;
+  static const int fullySpecifiedAlgorithm = -51;
+  ES384(Map<int, dynamic> params, {int algorithmId = algorithm})
+    : super(params, algorithmId, 2, coordinateLength: 48) {
+    if (algorithmId != algorithm && algorithmId != fullySpecifiedAlgorithm) {
+      throw ArgumentError('Expected the ES384 or ESP384 algorithm');
+    }
+  }
+  @override
+  String get rustAlgorithm => 'es384';
 }
 
 class EcdhEsHkdf256 extends _Ec2 {
@@ -406,6 +452,21 @@ class Ed25519 extends CoseKey {
       Ed25519({1: 1, 3: algorithmId, -1: 6, -2: key}, algorithmId: algorithmId);
   @override
   String get rustAlgorithm => 'ed25519';
+  @override
+  List<int> get publicKeyBytes => List<int>.from(this[-2]);
+}
+
+class Ed448 extends CoseKey {
+  static const int algorithm = -53;
+  Ed448(super.params) {
+    _field(1, 1);
+    _field(3, algorithm);
+    _field(-1, 7);
+    _bytes(-2, 57);
+    if (containsKey(-4)) throw ArgumentError('Expected public key');
+  }
+  @override
+  String get rustAlgorithm => 'ed448';
   @override
   List<int> get publicKeyBytes => List<int>.from(this[-2]);
 }

@@ -16,11 +16,13 @@ aes = "=0.8.4"
 cbc = { version = "=0.1.2", features = ["alloc"] }
 der = { version = "=0.7.10", features = ["derive"] }
 ed25519-dalek = "=2.2.0"
+ed448-goldilocks-plus = { version = "=0.16.0", default-features = false, features = ["pkcs8", "signing"] }
 getrandom = { version = "=0.2.17", features = ["js"] }
 hkdf = "=0.12.4"
 hmac = "=0.12.1"
 ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "zeroize"] }
 p256 = { version = "=0.13.2", features = ["ecdh", "ecdsa"] }
+p384 = { version = "=0.13.1", default-features = false, features = ["ecdsa"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "=0.10.9"

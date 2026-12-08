@@ -212,7 +212,10 @@ class Fido2Server {
           key.algorithmId,
         ) ||
         !config.signatureAlgorithms.contains(key.algorithmId) ||
-        config.cose.resolve(key.algorithmId) == null) {
+        !CoseKey.supportsSignatureAlgorithm(
+          key.algorithmId,
+          configuration: config.cose,
+        )) {
       throw const FormatException(
         'Credential algorithm was not requested or is not allowed',
       );
@@ -336,7 +339,10 @@ class Fido2Server {
     }
     final algorithm = publicKey.algorithmId;
     if (!config.signatureAlgorithms.contains(algorithm) ||
-        config.cose.resolve(algorithm) == null) {
+        !CoseKey.supportsSignatureAlgorithm(
+          algorithm,
+          configuration: config.cose,
+        )) {
       throw const FormatException(
         'Credential signature algorithm is not allowed',
       );

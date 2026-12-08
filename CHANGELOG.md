@@ -1,4 +1,10 @@
-## Unreleased
+## 2.0.2
+
+* Verify ES384 (-35), ESP384 (-51), and Ed448 (-53) WebAuthn credentials and packed
+  attestation with the native and Web backends. Rebuild the Rust backend to
+  enable these algorithms.
+* Check support for COSE signature IDs with `CoseKey.supportsSignatureAlgorithm()`.
+  The existing `SignatureAlgorithm` enum and default registration order remain compatible.
 
 * Update Dart dependencies and regenerate JSON serializers with the current toolchain.
 * Refresh CI actions and API documentation validation.

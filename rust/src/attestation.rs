@@ -82,17 +82,26 @@ pub(crate) fn packed_certificate_key(r: &Request) -> Result<Vec<u8>> {
     let spki = &tbs.subject_public_key_info;
     let key = spki.subject_public_key.as_bytes().ok_or(invalid)?;
     let algorithm_matches = match r.algorithm.as_str() {
-        "es256" => {
+        "es256" | "es384" => {
+            let curve_oid = if r.algorithm == "es256" {
+                ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7")
+            } else {
+                ObjectIdentifier::new_unwrap("1.3.132.0.34")
+            };
             spki.algorithm.oid == ObjectIdentifier::new_unwrap("1.2.840.10045.2.1")
                 && spki
                     .algorithm
                     .parameters
                     .as_ref()
                     .and_then(|p| p.decode_as::<ObjectIdentifier>().ok())
-                    == Some(ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7"))
+                    == Some(curve_oid)
         }
         "ed25519" => {
             spki.algorithm.oid == ObjectIdentifier::new_unwrap("1.3.101.112")
+                && spki.algorithm.parameters.is_none()
+        }
+        "ed448" => {
+            spki.algorithm.oid == ObjectIdentifier::new_unwrap("1.3.101.113")
                 && spki.algorithm.parameters.is_none()
         }
         _ => return Err("unsupported_algorithm"),
@@ -101,19 +110,25 @@ pub(crate) fn packed_certificate_key(r: &Request) -> Result<Vec<u8>> {
         return Err(invalid);
     }
     // Normalize EC points before returning them across the wire boundary.
-    if r.algorithm == "es256" {
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
-        Ok(p256::PublicKey::from_sec1_bytes(key)
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    match r.algorithm.as_str() {
+        "es256" => Ok(p256::PublicKey::from_sec1_bytes(key)
             .map_err(|_| "invalid_key")?
             .to_encoded_point(false)
             .as_bytes()
-            .to_vec())
-    } else {
-        crate::validate(&Request {
-            algorithm: r.algorithm.clone(),
-            key: key.to_vec(),
-            ..Request::default()
-        })?;
-        Ok(key.to_vec())
+            .to_vec()),
+        "es384" => Ok(p384::PublicKey::from_sec1_bytes(key)
+            .map_err(|_| "invalid_key")?
+            .to_encoded_point(false)
+            .as_bytes()
+            .to_vec()),
+        _ => {
+            crate::validate(&Request {
+                algorithm: r.algorithm.clone(),
+                key: key.to_vec(),
+                ..Request::default()
+            })?;
+            Ok(key.to_vec())
+        }
     }
 }
